@@ -114,3 +114,4 @@ KEDA external scaler.
 | --- | --- |
 | `sched_decisions_total` | `sched_tick_decisions_total` |
 | `sched_resource_phase_age_seconds{phase="loading"}` or `"draining"` | Removed |
+| `sched_source_errors_total` counted every failed read | Not counted (and logged at debug, not warn) while the class the source `reads_from` is not allowed |

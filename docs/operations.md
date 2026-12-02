@@ -73,7 +73,7 @@ first event. A resource label is a config id; the toggle and webhook counters ne
 | `sched_persisted_state_errors_total` | counter | `key` | A tick or request could not read a stored document |
 | `sched_observation_age_seconds` | gauge | `source`, `capability` | Age of the newest reading at the last tick; infinite if never reported. `capability` is as in `observe`, or `none` |
 | `sched_source_has_observer` | gauge | `source` | 1 if this build runs an observer for the source |
-| `sched_source_errors_total` | counter | `source` | Failed reads |
+| `sched_source_errors_total` | counter | `source` | Failed reads. Not counted while the class the source `reads_from` is not in the published allowed set (its app is meant to be off) |
 | `sched_rejected_reports_total` | counter | `reason` | Reports dropped for lack of a place in the config: `unknown_source`, `unknown_subject` |
 | `sched_resource_phase_age_seconds` | gauge | `resource`, `axis`, `phase` | Age of the current phase: `axis="power"` (`off`, `powering_on`, `on`, `shutting_down`, `failed`) or `axis="mode"` (`idle`, `serving`, `winding_down`). `off` and `idle` are measured from when this process first saw them |
 | `sched_resource_power_failed` | gauge | `resource`, `during` | 1 while the host is in the failed power phase; `during` is `powering_on` or `shutting_down` |
@@ -140,6 +140,7 @@ what a healthy start looks like. Key lines:
 | --- | --- | --- |
 | `tick` | info | `generation`, `at_ms`, `decision`, `reason`, `allowed_models`, `allowed_classes`, `leases`, `forced`, `unknown_demand`, `offline_demand`, `unsupported_demand`, `unpolled_demand`, `drains` (`resource:cause:mode:scaled_down`), `inputs`, `input_changed`, `replayed` |
 | `tick failed; the previous state and allowed set stay` | error | `generation`, `at_ms`, `decision`, `reason`, `inputs`, `replayed`; nothing was published |
+| `source error: ...` | warn | `source`. `source error while its app is off: ...`, at debug, when the failure is not counted in `sched_source_errors_total` |
 | `leases ignored: ...` | warn | `leases`: ids kept in the book but ignored because their model or resource left the config |
 | `event=queue` | info | `class`, `ready`, `in_flight`, `failed`, `oldest_ready_age_ms`, `known`, `offline`. One per class per tick, not on a replay |
 | `event=drain` | info | `resource`, `mode`, `cause`, `since_ms`, `scaled_down`, `replayed` |

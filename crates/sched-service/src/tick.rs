@@ -488,6 +488,19 @@ impl Shared {
             .is_some_and(|p| p.allowed.classes.contains(class))
     }
 
+    /// Whether a failed read of `source` is expected: the class it `reads_from` is not in the
+    /// published allowed set, so its app is meant to be scaled to zero. False until a tick has
+    /// been published.
+    fn failure_is_expected(&self, config: &sched_model::Config, source: &SourceId) -> bool {
+        let Some(class) = config.source(source).and_then(|s| s.reads_from.as_ref()) else {
+            return false;
+        };
+        self.allowed
+            .borrow()
+            .as_ref()
+            .is_some_and(|p| !p.allowed.classes.contains(class))
+    }
+
     /// The allowed set currently published.
     pub fn published_allowed(&self) -> Option<PublishedAllowed> {
         self.allowed.borrow().clone()
@@ -505,8 +518,13 @@ impl Shared {
             return Ingest::UnknownSource;
         }
         if let Report::Failed { source, error } = &report {
-            self.metrics.source_error(source.as_str());
-            tracing::warn!(source = %source, "source error: {error}");
+            // The cache keeps the error either way; only the counter and the warning differ.
+            if self.failure_is_expected(&config, source) {
+                tracing::debug!(source = %source, "source error while its app is off: {error}");
+            } else {
+                self.metrics.source_error(source.as_str());
+                tracing::warn!(source = %source, "source error: {error}");
+            }
         }
         let result = self.cache().ingest(&config, report, now);
         if let Ingest::Taken { changed, dropped } = &result {
@@ -1420,6 +1438,96 @@ mod tests {
                 .render()
                 .contains("sched_source_errors_total{source=\"paperless-ocr-pending\"} 1")
         );
+    }
+
+    /// How often `source` is counted as failing.
+    fn source_errors(s: &Shared, source: &str) -> u64 {
+        let series = format!("sched_source_errors_total{{source=\"{source}\"}} ");
+        s.metrics
+            .render()
+            .lines()
+            .find_map(|l| l.strip_prefix(series.as_str())?.parse().ok())
+            .unwrap_or(0)
+    }
+
+    #[test]
+    fn a_failed_read_of_an_app_that_is_not_allowed_is_not_counted_as_a_source_error() {
+        let (s, _) = shared_with(&sched_model::test_support::example_yaml_switched_dependents());
+        let mut d = Durable::default();
+        // `paperless-ocr-pending` reads from `nfs-app`; `paperless-post-ocr` from nothing.
+        let fail = |source: &str, at: u64| {
+            s.ingest(
+                Report::Failed {
+                    source: source.into(),
+                    error: format!("HTTP 503 at {at}"),
+                },
+                Millis(T0 + at),
+            )
+        };
+        let switch = |state| {
+            push(
+                &s,
+                "ha-wikijs",
+                vec![ObservedValue::Switch {
+                    class: "nfs-app".into(),
+                    state,
+                }],
+            )
+        };
+        let nfs_up = |up| {
+            push(
+                &s,
+                "basestar-probe",
+                vec![ObservedValue::ResourceUp {
+                    resource: "basestar-nfs".into(),
+                    up,
+                }],
+            )
+        };
+        let app: ClassId = "nfs-app".into();
+
+        // Nothing published yet: counted.
+        cluster(&s);
+        fail("paperless-ocr-pending", 0);
+        assert_eq!(source_errors(&s, "paperless-ocr-pending"), 1);
+
+        // Switched on and allowed: counted.
+        switch(sched_model::SwitchState::On);
+        s.tick(Millis(T0 + 1_000), &mut d);
+        assert!(s.class_is_allowed(&app));
+        fail("paperless-ocr-pending", 1_000);
+        assert_eq!(source_errors(&s, "paperless-ocr-pending"), 2);
+
+        // Switched off: not counted, but the cache still has the error. Another source that
+        // reads from no switched class is still counted.
+        switch(sched_model::SwitchState::OffNow);
+        s.tick(Millis(T0 + 2_000), &mut d);
+        assert!(!s.class_is_allowed(&app));
+        fail("paperless-ocr-pending", 2_000);
+        fail("paperless-post-ocr", 2_000);
+        assert_eq!(source_errors(&s, "paperless-ocr-pending"), 2);
+        assert_eq!(source_errors(&s, "paperless-post-ocr"), 1);
+        let r = s.tick(Millis(T0 + 2_500), &mut d);
+        let input = r
+            .inputs
+            .iter()
+            .find(|i| i.source == "paperless-ocr-pending")
+            .unwrap();
+        assert_eq!(input.last_error.as_deref(), Some("HTTP 503 at 2000"));
+
+        // Back on: counted again.
+        switch(sched_model::SwitchState::On);
+        s.tick(Millis(T0 + 3_000), &mut d);
+        assert!(s.class_is_allowed(&app));
+        fail("paperless-ocr-pending", 3_000);
+        assert_eq!(source_errors(&s, "paperless-ocr-pending"), 3);
+
+        // Still switched on, its host seen down: not counted.
+        nfs_up(false);
+        s.tick(Millis(T0 + 4_000), &mut d);
+        assert!(!s.class_is_allowed(&app));
+        fail("paperless-ocr-pending", 4_000);
+        assert_eq!(source_errors(&s, "paperless-ocr-pending"), 3);
     }
 
     #[test]

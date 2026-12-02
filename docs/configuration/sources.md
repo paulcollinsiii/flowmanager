@@ -13,7 +13,7 @@ deployment has exercised.
 | `kind` | required | One of the [kinds below](#kinds-and-capabilities) |
 | `resync` | required | How often the source is polled. Above `0`; see [staleness](#staleness) |
 | `observe` | `[]` | The capabilities the source reports; only those are accepted from it. Each must be one its kind can supply |
-| `reads_from` | none | The id of a switched class whose app this source polls ([concepts](../concepts.md#workloads)). Only on a source that observes `demand`; the class must have a `switch` |
+| `reads_from` | none | The id of a switched class whose app this source polls ([concepts](../concepts.md#workloads)). Only on a source that observes `demand`; the class must have a `switch`. While that class is not allowed, a failed read is logged at debug and not counted as a [source error](../operations.md#metrics) |
 | `params` | none | The kind's own keys, below. A source with no `params` is accepted but never polled |
 
 ## Kinds and capabilities
